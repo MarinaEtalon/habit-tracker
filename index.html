@@ -505,7 +505,94 @@ function TodayView({ state, onComplete, onUseImmunity, onAddAmount, goLibrary })
 function EmptyState({ text, actionLabel, onAction }) {
   return /* @__PURE__ */ React.createElement("div", { className: "empty-state" }, /* @__PURE__ */ React.createElement("p", null, text), actionLabel && /* @__PURE__ */ React.createElement("button", { className: "btn-ghost", onClick: onAction }, actionLabel, " ", /* @__PURE__ */ React.createElement(ArrowRight, { size: 14 })));
 }
-function StatsView({ state, onBackfill, onBackfillRange, onRemoveEntry, onUseImmunity }) {
+function MonthCircleView({ state }) {
+  const now = new Date();
+  const [ym, setYm] = useState({ y: now.getFullYear(), m: now.getMonth() });
+  const h = React.createElement;
+  const days = new Date(ym.y, ym.m + 1, 0).getDate();
+  const prefix = ym.y + "-" + pad(ym.m + 1) + "-";
+  const rank = { month: 0, progress: 1, mastered: 2 };
+  const habits = state.habits.filter((x) => {
+    if (x.type === "planned") return false;
+    const hasLog = logDates(state.logs[x.id] || []).some((d) => d.startsWith(prefix));
+    const active = x.type === "month" || x.type === "progress" || (x.type === "mastered" && !x.inTreasury);
+    const started = !x.createdAt || x.createdAt <= prefix + pad(days);
+    return hasLog || (active && started);
+  }).sort((a, b) => (rank[a.type] ?? 3) - (rank[b.type] ?? 3));
+  const n = habits.length;
+  const r0 = 60, numTh = 22;
+  const th = Math.min(32, Math.max(14, Math.floor(160 / Math.max(n, 1))));
+  const R = r0 + n * th + numTh;
+  const S = 2 * (R + 6), c = S / 2, slot = 330 / days;
+  const rad = (a) => a * Math.PI / 180;
+  const P = (r, a) => [c + r * Math.sin(rad(a)), c - r * Math.cos(rad(a))];
+  const cell = (r1, r2, a1, a2) => {
+    const [x1, y1] = P(r2, a1), [x2, y2] = P(r2, a2), [x3, y3] = P(r1, a2), [x4, y4] = P(r1, a1);
+    return `M${x1} ${y1}A${r2} ${r2} 0 0 1 ${x2} ${y2}L${x3} ${y3}A${r1} ${r1} 0 0 0 ${x4} ${y4}Z`;
+  };
+  const els = [];
+  const counts = [];
+  habits.forEach((hb, i) => {
+    const r1 = r0 + i * th, r2 = r1 + th;
+    const entries = {};
+    (state.logs[hb.id] || []).forEach((e) => {
+      const d = typeof e === "string" ? e : e.date;
+      if (d.startsWith(prefix)) entries[d] = isShielded(e);
+    });
+    counts.push(Object.keys(entries).filter((k) => !entries[k]).length);
+    const [bx, by] = P((r1 + r2) / 2, 345);
+    els.push(h("circle", { key: "bc" + i, cx: bx, cy: by, r: Math.min(9, th / 2 - 1), fill: hb.color }));
+    els.push(h("text", { key: "bt" + i, x: bx, y: by, textAnchor: "middle", dominantBaseline: "central", fontSize: 10, fontWeight: 700, fill: "#fff" }, i + 1));
+    for (let d = 1; d <= days; d++) {
+      const k = prefix + pad(d);
+      const has = k in entries;
+      els.push(h("path", { key: i + "-" + d, d: cell(r1, r2, (d - 1) * slot, d * slot), fill: has ? hb.color : "none", fillOpacity: has && entries[k] ? 0.4 : 1, stroke: "var(--text)", strokeOpacity: 0.45, strokeWidth: 0.7 }));
+    }
+  });
+  const isCur = ym.y === now.getFullYear() && ym.m === now.getMonth();
+  const rr1 = r0 + n * th;
+  for (let d = 1; d <= days; d++) {
+    const a1 = (d - 1) * slot, a2 = d * slot;
+    const [tx, ty] = P((rr1 + R) / 2, (a1 + a2) / 2);
+    const today = isCur && d === now.getDate();
+    els.push(h("path", { key: "n" + d, d: cell(rr1, R, a1, a2), fill: today ? "var(--accent-gold)" : "var(--surface)", stroke: "var(--text)", strokeOpacity: 0.45, strokeWidth: 0.7 }));
+    els.push(h("text", { key: "t" + d, x: tx, y: ty, textAnchor: "middle", dominantBaseline: "central", fontSize: 9, fill: today ? "var(--on-accent)" : "var(--text)", style: { fontFamily: "'IBM Plex Mono', monospace" } }, d));
+  }
+  const canNext = ym.y * 12 + ym.m < now.getFullYear() * 12 + now.getMonth();
+  const shift = (dm) => setYm((p) => { const t = p.y * 12 + p.m + dm; return { y: Math.floor(t / 12), m: t % 12 }; });
+  return h("div", { className: "screen" },
+    h("div", { className: "page-header" },
+      h("div", { className: "eyebrow" }, "Статистика"),
+      h("h1", { className: "page-title" }, "Круг месяца")),
+    h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 } },
+      h("button", { className: "btn-round", onClick: () => shift(-1), "aria-label": "Предыдущий месяц" }, "‹"),
+      h("div", { style: { fontFamily: "'Fraunces', serif", fontSize: 18, fontWeight: 600 } }, MONTHS_NOM_RU[ym.m] + " " + ym.y),
+      h("button", { className: "btn-round", style: { opacity: canNext ? 1 : 0.35 }, disabled: !canNext, onClick: () => shift(1), "aria-label": "Следующий месяц" }, "›")),
+    n === 0 ? h(EmptyState, { text: "В этом месяце пока нет привычек для круга." }) : h(React.Fragment, null,
+      h("svg", { viewBox: `0 0 ${S} ${S}`, style: { width: "100%", maxWidth: 440, display: "block", margin: "0 auto" } },
+        els,
+        h("text", { x: c, y: c - 6, textAnchor: "middle", fontSize: 15, fill: "var(--text)", style: { fontFamily: "'Fraunces', serif", fontWeight: 600 } }, MONTHS_NOM_RU[ym.m]),
+        h("text", { x: c, y: c + 12, textAnchor: "middle", fontSize: 11, fill: "var(--text-muted)", style: { fontFamily: "'IBM Plex Mono', monospace" } }, ym.y)),
+      h("div", { className: "stack", style: { marginTop: 18 } }, habits.map((hb, i) =>
+        h("div", { key: hb.id, className: "archive-row", style: { "--habit-color": hb.color } },
+          h("div", { className: "habit-card-info" },
+            h("div", { style: { width: 26, height: 26, borderRadius: 8, background: hb.color, color: "#fff", fontSize: 12, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 } }, i + 1),
+            h("div", { className: "habit-icon", style: { background: `${hb.color}22`, color: hb.color } }, hb.icon),
+            h("div", { className: "habit-name" }, hb.name)),
+          h("div", { className: "archive-count" }, counts[i] + " из " + days)))),
+      h("p", { className: "hint", style: { marginTop: 10 } }, "Цвет и номер привычки совпадают с кольцом на круге (номер стоит слева от первого дня): первое кольцо — внутреннее. Бледная клетка — день, защищённый иммунитетом.")));
+}
+function StatsView(props) {
+  const [mode, setMode] = useState("habit");
+  const h = React.createElement;
+  return h(React.Fragment, null,
+    h("div", { style: { padding: "20px 20px 0" } },
+      h("div", { className: "view-toggle", style: { marginBottom: 0 } },
+        h("button", { className: `view-toggle-btn ${mode === "habit" ? "view-toggle-btn-active" : ""}`, onClick: () => setMode("habit") }, "По привычке"),
+        h("button", { className: `view-toggle-btn ${mode === "circle" ? "view-toggle-btn-active" : ""}`, onClick: () => setMode("circle") }, "Круг месяца"))),
+    mode === "habit" ? h(StatsHabitView, props) : h(MonthCircleView, { state: props.state }));
+}
+function StatsHabitView({ state, onBackfill, onBackfillRange, onRemoveEntry, onUseImmunity }) {
   var _a, _b, _c;
   const trackable = state.habits.filter((h) => h.type !== "planned");
   const [filter, setFilter] = useState("active");
